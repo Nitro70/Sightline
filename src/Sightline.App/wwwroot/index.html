@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Sightline</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob: mediastream:; style-src 'self' 'unsafe-inline'; connect-src 'self' ws://127.0.0.1:* https://api.github.com; worker-src 'self' blob:">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div class="app" id="app">
+  <header class="titlebar" id="titlebar">
+    <div class="brand"><img src="img/logo.svg" alt=""><span>Sightline</span></div>
+    <button class="tb-btn tip-down" id="btnSidebar" data-tip="People  (Ctrl+B)"><i data-icon="sidebar"></i></button>
+    <div class="grow"></div>
+    <div class="net-chip wait" id="netChip"><span class="dot"></span><span id="netText">Starting</span></div>
+    <div class="grow"></div>
+    <button class="tb-btn tip-down" id="btnPin" data-tip="Keep on top"><i data-icon="pin"></i></button>
+    <button class="tb-btn tip-down" id="btnCompact" data-tip="Compact view  (Ctrl+Shift+M)"><i data-icon="compact"></i></button>
+    <button class="tb-btn tip-down tip-left" id="btnSettings" data-tip="Settings"><i data-icon="gear"></i></button>
+    <div class="tb-sep"></div>
+    <div class="wincontrols">
+      <button id="winMin" aria-label="Minimise"><i data-icon="winMin" data-stroke="1.6"></i></button>
+      <button id="winMax" aria-label="Maximise"><i data-icon="winMax" data-stroke="1.6"></i></button>
+      <button id="winClose" class="close" aria-label="Close"><i data-icon="x" data-stroke="1.8"></i></button>
+    </div>
+  </header>
+
+  <div class="body">
+    <aside class="sidebar" id="sidebar">
+      <div class="side-head">
+        <h2>People</h2><span class="count"></span>
+        <button class="icon-btn tip-down tip-left" id="btnInvite" data-tip="Add someone"><i data-icon="userPlus"></i></button>
+      </div>
+      <div class="people"></div>
+      <div class="side-add">
+        <div class="field">
+          <i data-icon="link"></i>
+          <input id="addInput" placeholder="Connect by address" spellcheck="false" autocomplete="off">
+          <button class="icon-btn" id="addGo" aria-label="Connect"><i data-icon="send"></i></button>
+        </div>
+      </div>
+      <div class="self"></div>
+    </aside>
+
+    <main class="main">
+      <div class="stage" id="stage">
+        <div class="tiles grid"></div>
+        <div class="empty" id="empty">
+          <div class="inner">
+            <div class="glyph"><i data-icon="share" data-stroke="1.7"></i></div>
+            <h1 id="emptyTitle">Share your screen</h1>
+            <p id="emptyText">Pick a screen or a window and everyone you are connected to sees it, straight from your PC to theirs.</p>
+            <div class="row">
+              <button class="btn primary" id="emptyShare"><i data-icon="share"></i>Share screen</button>
+              <button class="btn" id="emptyInvite"><i data-icon="userPlus"></i>Add someone</button>
+            </div>
+            <div class="keys">
+              <span><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>S</kbd> share</span>
+              <span><kbd>Ctrl</kbd><kbd>M</kbd> microphone</span>
+              <span><kbd>F11</kbd> full screen</span>
+            </div>
+          </div>
+        </div>
+        <div class="dock" id="dock"></div>
+      </div>
+    </main>
+
+    <aside class="chat" id="chat">
+      <div class="side-head"><h2>Chat</h2><button class="icon-btn" id="chatClose" aria-label="Close chat"><i data-icon="x"></i></button></div>
+      <div class="chat-log"></div>
+      <div class="chat-input">
+        <div class="field">
+          <input id="chatInput" placeholder="Message" maxlength="4000" autocomplete="off">
+          <button class="icon-btn" id="chatSend" aria-label="Send"><i data-icon="send"></i></button>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <div class="gate hidden" id="gate"></div>
+  <div class="toasts" id="toasts"></div>
+  <div id="modals"></div>
+</div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

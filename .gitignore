@@ -1,0 +1,14 @@
+bin/
+obj/
+build/
+dist/
+publish/
+node_modules/
+.vs/
+.vscode/
+.idea/
+*.user
+*.log
+.claude/
+CLAUDE.md
+/e2e-out/

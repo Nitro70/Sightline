@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <RootNamespace>Sightline</RootNamespace>
+    <AssemblyName>Sightline</AssemblyName>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <TunnelExe>$(MSBuildThisFileDirectory)..\..\build\sightline-tunnel.exe</TunnelExe>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''">
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="wwwroot\**\*" LogicalName="www/%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="$(TunnelExe)" LogicalName="tunnel/sightline-tunnel.exe" Condition="Exists('$(TunnelExe)')" />
+  </ItemGroup>
+  <!-- The tunnel is built by tools/build.sh before this project. Its hash is stamped
+       into the app, so a new build never runs an old unpacked tunnel. -->
+  <Target Name="CheckTunnel" BeforeTargets="BeforeBuild">
+    <Error Condition="!Exists('$(TunnelExe)')" Text="build\sightline-tunnel.exe is missing. Run tools/build.sh first (it builds the Go tunnel)." />
+  </Target>
+  <!-- The WebView2 package also offers its WPF control; this app is WinForms only. -->
+  <Target Name="DropWebView2Wpf" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <Reference Remove="@(Reference)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
+    </ItemGroup>
+  </Target>
+  <Target Name="StampTunnelHash" BeforeTargets="GetAssemblyAttributes" Condition="Exists('$(TunnelExe)')">
+    <GetFileHash Files="$(TunnelExe)" Algorithm="SHA256">
+      <Output TaskParameter="Items" ItemName="TunnelHashItem" />
+    </GetFileHash>
+    <ItemGroup>
+      <AssemblyMetadata Include="TunnelSha256" Value="@(TunnelHashItem->'%(FileHash)')" />
+    </ItemGroup>
+  </Target>
+</Project>
