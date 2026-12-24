@@ -13,12 +13,12 @@ internal static class TestTone
 
     public static int Run(string title, double[] tones)
     {
-        new Thread(() => Play(tones)) { IsBackground = true }.Start();
+        if (tones.Length > 0) new Thread(() => Play(tones)) { IsBackground = true }.Start();
         // A test that dies must not leave this running.
         var life = new System.Windows.Forms.Timer { Interval = 300_000 };
         life.Tick += (_, _) => Application.Exit();
         life.Start();
-        using var card = new TestPattern(title);
+        using var card = new TestPattern(title, tones.Length == 0);
         Application.Run(card);
         return 0;
     }

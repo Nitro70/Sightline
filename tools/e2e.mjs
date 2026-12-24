@@ -4,6 +4,7 @@
 //   node tools/e2e.mjs [--exe <Sightline.exe>] [--out <folder>] [--keep]
 //   node tools/e2e.mjs --congestion     a slow link: does the stream adapt and recover
 //   node tools/e2e.mjs --sound          does a window bring only its own app's sound, a screen everything else
+//   node tools/e2e.mjs --hide           hiding the shared window: it streams on, and it always comes back
 //   node tools/e2e.mjs --shots          screenshots of every screen, into --out
 //
 // Nothing shows on screen: both windows are started off screen and each shares
@@ -78,7 +79,7 @@ if (process.env.SIGHTLINE_TEST_TUNNEL) {
 
 function launch(profile, name, port, card, extra = []) {
   const dir = join(out, profile);
-  rmSync(dir, { recursive: true, force: true });
+  if (!extra.keepProfile) rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   const argv = [
     '--profile', dir, '--name', name, '--control-url', control, '--offscreen', '--debug-port', String(port),
@@ -620,6 +621,109 @@ async function sound() {
   C.close();
 }
 
+/** Hiding the shared window. Two processes of their own stand in for other programs. */
+async function hide() {
+  mkdirSync(out, { recursive: true });
+  const dc = start(join(repo, 'build/devcontrol.exe'), ['--addr', '127.0.0.1:0'], 'devcontrol');
+  control = JSON.parse(await firstLine(dc)).control;
+  const card = 'Sightline Hide Card', plain = 'Sightline Plain Card';
+  start(exe, ['--test-pattern', card, '--test-tone', '1000'], 'card');
+  start(exe, ['--test-pattern', plain, '--test-tone', ''], 'plain');
+  await sleep(1500);
+  const win = (title, act = '') => {
+    try {
+      return JSON.parse(execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(here, 'winstate.ps1'), title, ...(act ? [act] : [])]).toString());
+    } catch { return {}; }
+  };
+  const same = (a, b) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
+  const isHidden = (w) => w.layered && w.through && w.topmost && w.alpha === 1 && !w.minimised;
+  const cardWas = win(card), plainWas = win(plain);
+  log('before:', JSON.stringify(cardWas), JSON.stringify(plainWas));
+
+  launch('alpha', 'Alpha', 9361, 'Sightline Test Card A', ['--capture-source', card]);
+  launch('bravo', 'Bravo', 9362, 'Sightline Test Card B', ['--capture-source', plain]);
+  A = await connect(9361, 'index.html', 40000);
+  B = await connect(9362, 'index.html', 40000);
+  for (const p of [A, B]) {
+    await p.waitFor('!!window.sightline', 'the UI');
+    await p.eval("sightline.settings.set({ sounds: false, stats: true })");
+    await p.waitFor("sightline.tunnel.state.backend === 'Running'", 'the tailnet', 60000);
+  }
+  await A.waitFor('sightline.tunnel.state.peers.some((p) => p.reachable)', 'Alpha to find Bravo', 45000);
+  await A.eval("document.querySelector('.person .pill-btn.connect').click()");
+  await B.waitFor("!!document.querySelector('.toast.call')", 'the call');
+  await B.eval("[...document.querySelectorAll('.toast.call .pill-btn')].find((b) => /Accept/.test(b.textContent)).click()");
+  await A.waitFor('sightline.session.openPeers.length === 1', 'the connection');
+
+  log('hide and show');
+  const share = '[...sightline.session.shares.values()][0]';
+  await A.eval("document.getElementById('emptyShare').click()");
+  await A.waitFor(`sightline.session.shares.size === 1 && ${share}.cfg && ${share}.canHide`, 'the share', 20000);
+  await A.waitFor("[...document.querySelectorAll('.toast .pill-btn')].some((b) => /Hide that window/.test(b.textContent))", 'the offer to hide it', 10000);
+  await A.screenshot(join(out, 'hide-offer.png'));
+  await A.eval("[...document.querySelectorAll('.toast .pill-btn')].find((b) => /Hide that window/.test(b.textContent)).click()");
+  await A.waitFor(`${share}.hidden`, 'the window to hide', 5000);
+  check('the shared window goes out of sight', isHidden(win(card)), win(card));
+  const live = async (page, key) => {
+    await sleep(2500);
+    const a = await page.eval(SAMPLE(key)); await sleep(400); const b = await page.eval(SAMPLE(key));
+    const fps = await page.eval(`(() => { const s = sightline.session.streams.find((x) => x.key === ${JSON.stringify(key)}).stats; return Math.round(s.captureFps || s.fps); })()`);
+    return { ok: !!a && !!b && isRed(a.tl) && isGreen(a.tr) && isBlue(a.bl) && isYellow(a.br) && a.bar !== b.bar && fps > 10, fps, tl: a && a.tl, br: a && a.br };
+  };
+  const mine = await A.eval(`${share}.key`), theirs = await B.eval('sightline.session.streams.find((s) => !s.local).key');
+  let r = await live(A, mine);
+  check('the preview keeps running in true colours', r.ok, r);
+  r = await live(B, theirs);
+  check('the viewer still sees it live', r.ok, r);
+  check('its sound goes on too', (await A.eval(`${share}.sound.state`)) === 'on');
+  await A.eval(`document.querySelector('.tile').classList.add('show-ui')`);
+  await sleep(6000);
+  await A.eval(`document.querySelector('.tile').classList.add('show-ui')`);
+  await A.screenshot(join(out, 'hide-hidden.png'));
+  const w = win(card, 'minimise');
+  await sleep(500);
+  check('"show desktop" does not freeze it', isHidden(win(card)), w);
+  r = await live(B, theirs);
+  check('and the viewer still sees it live after that', r.ok, r);
+  await A.eval("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'H', ctrlKey: true, shiftKey: true }))");
+  await A.waitFor(`!${share}.hidden`, 'the window to come back', 5000);
+  await sleep(400);
+  check('it comes back exactly as it was', same(win(card), cardWas), win(card));
+
+  log('every way back');
+  const hideIt = async () => { await A.eval(`${share}.setHidden(true)`); await sleep(300); return isHidden(win(card)); };
+  let was = await hideIt();
+  win(card, 'picked');
+  await A.waitFor(`!${share}.hidden`, 'the app to notice', 5000).catch(() => {});
+  check('picking it in the taskbar brings it back', was && same(win(card), cardWas) && !(await A.eval(`${share}.hidden`)), win(card));
+  was = await hideIt();
+  await A.eval('sightline.session.stopAllShares()');
+  await sleep(600);
+  check('stopping the share brings it back', was && same(win(card), cardWas), win(card));
+
+  await B.eval('sightline.ui.share()');
+  await B.waitFor(`sightline.session.shares.size === 1 && ${share}.canHide`, 'the ordinary window to be shared', 20000);
+  await B.eval(`${share}.setHidden(true)`);
+  await sleep(300);
+  was = isHidden(win(plain));
+  await B.eval("sightline.host.send('win.close')").catch(() => {});
+  await sleep(4000);
+  check('closing Sightline brings it back (an ordinary window)', was && same(win(plain), plainWas), win(plain));
+
+  await A.eval('sightline.ui.share()');
+  await A.waitFor(`sightline.session.shares.size === 1 && ${share}.canHide`, 'the share', 20000);
+  was = await hideIt();
+  const alpha = children.find((c) => c.name === 'Alpha');
+  execFileSync('taskkill', ['/PID', String(alpha.pid), '/T', '/F'], { stdio: 'ignore' });
+  await sleep(1500);
+  const lost = isHidden(win(card));
+  launch('alpha', 'Alpha', 9364, 'Sightline Test Card A', Object.assign(['--capture-source', card], { keepProfile: true }));
+  await sleep(4000);
+  check('after a crash, the next start brings it back', was && lost && same(win(card), cardWas), win(card));
+  const errs = [...A.console, ...B.console].filter((l) => /^(error|exception)/.test(l));
+  check('no script errors', errs.length === 0, errs.slice(0, 5).join(' | '));
+}
+
 /** Screenshots of every part of the interface, for the README and for looking it over. */
 async function shots() {
   mkdirSync(out, { recursive: true });
@@ -726,7 +830,7 @@ async function shots() {
 }
 
 try {
-  await (args.includes('--congestion') ? congestion() : args.includes('--sound') ? sound() : args.includes('--shots') ? shots() : main());
+  await (args.includes('--congestion') ? congestion() : args.includes('--sound') ? sound() : args.includes('--hide') ? hide() : args.includes('--shots') ? shots() : main());
 } catch (e) {
   failed++;
   log('STOPPED:', e.message);

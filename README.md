@@ -7,7 +7,7 @@ decides how to lay the streams out and how big they are.
 
 ![Two screens side by side](docs/both.png)
 
-> **Status: early release, 0.2.0.** It has been tested end to end with two copies of the app on
+> **Status: early release, 0.3.0.** It has been tested end to end with two copies of the app on
 > one PC, talking over a private test network on that PC. It has **not** yet been used between two
 > real PCs over the real Tailscale service, so expect rough edges and please report them. See
 > [What has been tested](#what-has-been-tested).
@@ -29,6 +29,8 @@ decides how to lay the streams out and how big they are.
 - **Share with sound, or without.** A whole screen sends everything playing on the PC except
   Sightline itself, so nobody hears their own voice come back. A window sends only the sound of
   the app it belongs to. Switch it on or off before or during a share.
+- **Hide the window you are sharing.** It disappears from your screen but streams on, and you watch
+  it in Sightline, live from the capture, so you do not have the same thing open twice.
 - **Finds the best quality by itself.** Sightline measures the real size of what you share and
   the refresh rate of the monitor it is on, then picks the best video format your graphics card
   and the other PC can both handle (AV1, H.264, VP9, VP8; HEVC is there as an experiment). The
@@ -94,6 +96,7 @@ The **Add someone** button in the app walks through this.
 |---|---|
 | Ctrl+Shift+S | Share a screen or window |
 | Ctrl+Shift+A | Share with sound on or off |
+| Ctrl+Shift+H | Hide the shared window, or bring it back |
 | Ctrl+M | Microphone on or off |
 | Ctrl+1, Ctrl+2, Ctrl+3 | Side by side, one large, free placement |
 | Alt+1 to Alt+9 | Put that stream in front |
@@ -113,6 +116,17 @@ The **Add someone** button in the app walks through this.
   when you share only their window. Share the whole screen for those.
 - Windows 10 needs version 2004 or newer for this. If the sound cannot be recorded, the picture is
   shared without it and the app says so.
+
+### Hiding the window you share
+
+Choose **Hide that window** when a window share starts, or the crossed-out eye on your own stream.
+The window becomes invisible and lets clicks through, but the app behind it keeps running, which
+minimising it would not do. This suits things that play by themselves, such as a video or a long
+build: you cannot use the app while it is hidden.
+
+It comes back when you press Ctrl+Shift+H, click it in the taskbar, switch to it with Alt+Tab, stop
+the share or close Sightline. If Sightline crashes, start it again and the window returns. Apps that
+run as administrator cannot be hidden, and neither can a whole screen.
 
 ### Where things are kept
 
@@ -164,6 +178,7 @@ Not tested yet:
 
 - two different PCs on the real Tailscale service, across the internet or a NAT. Against the real
   service the app has only been taken as far as producing the sign-in link.
+- hiding the window of a full-screen game. It was tested with test programs and a Chrome window
 - shared sound from real apps, by ear. It was measured with test programs playing tones nobody can
   hear: a window sent only its own app's tone, a screen sent every tone except Sightline's own
 - HEVC, beyond a short encode and decode round trip in the self-test
@@ -179,6 +194,7 @@ tools/build.sh            # debug build
 tools/build.sh release    # single-file Sightline.exe in bin/publish
 tools/test-tunnel.sh      # Go tests for the tunnel
 node tools/e2e.mjs        # end-to-end test, two off-screen windows
+node tools/e2e.mjs --hide   # hiding the shared window, and every way it comes back
 node tools/e2e.mjs --sound  # shared sound: which app is heard, and which is not
 ```
 

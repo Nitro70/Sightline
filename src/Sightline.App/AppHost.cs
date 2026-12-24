@@ -14,6 +14,7 @@ internal sealed class AppHost : IDisposable
     private readonly WebAssets _assets;
     private readonly List<ShellWindow> _popouts = new();
     private readonly Dictionary<int, SoundCapture> _sounds = new();
+    private readonly WindowHider _hider;
     private int _nextSound;
     private int _soundBacklog;
     private readonly object _logGate = new();
@@ -39,6 +40,8 @@ internal sealed class AppHost : IDisposable
         catch { }
         Log($"Sightline {Program.Version} starting");
 
+        _hider = new WindowHider(options.Profile);
+        _hider.CameBack += hwnd => Post(Main!, new { evt = "window.shown", hwnd });
         _assets = new WebAssets(options.WwwDir);
         _tunnel = new Tunnel(options, Log);
         Task.Run(_tunnel.Start);
@@ -143,7 +146,7 @@ internal sealed class AppHost : IDisposable
         {
             if (e.Uri.StartsWith(WebAssets.Origin, StringComparison.OrdinalIgnoreCase) || e.Uri == "about:blank")
             {
-                if (win.Kind == WindowKind.Main) StopSounds(); // a reloaded page has forgotten its shares
+                if (win.Kind == WindowKind.Main) { StopSounds(); _hider.ShowAll(); } // a reloaded page has forgotten its shares
                 return;
             }
             e.Cancel = true;
@@ -292,7 +295,13 @@ internal sealed class AppHost : IDisposable
             case "win.state": return WindowState(win);
             case "win.flash": if (!win.IsActive && !Options.Offscreen) Native.Flash(win.Handle); return null;
             case "displays": return Displays.All();
-            case "windowTitle": return Native.WindowTitle(new IntPtr((long?)o["hwnd"] ?? 0));
+            case "window.info":
+            {
+                var hwnd = new IntPtr((long?)o["hwnd"] ?? 0);
+                return new { title = Native.WindowTitle(hwnd), canHide = WindowHider.CanHide(hwnd) };
+            }
+            case "window.hide": _hider.Hide(new IntPtr((long?)o["hwnd"] ?? 0)); return null;
+            case "window.show": _hider.Show(new IntPtr((long?)o["hwnd"] ?? 0), (bool?)o["activate"] ?? false); return null;
             case "sound.start": return StartSound(win, o);
             case "sound.stop": StopSound((int?)o["sound"] ?? 0); return null;
             case "openUrl": OpenExternal((string?)o["url"] ?? ""); return null;
@@ -486,6 +495,7 @@ internal sealed class AppHost : IDisposable
 
     public void Dispose()
     {
+        _hider.Dispose();
         StopSounds();
         _tunnel.Dispose();
         _testPattern?.Dispose();

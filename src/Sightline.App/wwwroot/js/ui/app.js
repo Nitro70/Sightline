@@ -64,7 +64,8 @@ export function startApp({ tunnel, session }) {
 
   // ------------------------------------------------------------ panels
   const stage = new Stage($('#stage'), session);
-  stage.onShareOptions = (share, anchor) => shareOptions(share, anchor);
+  stage.onShareOptions = (share, anchor) => shareOptions(share, anchor, hideWindow);
+  stage.onHide = (share, on) => hideWindow(share, on);
   const people = new People($('#sidebar'), tunnel, session);
   people.onInvite = () => openInvite({ tunnel });
   people.onSettings = () => openSettings({ tunnel, session });
@@ -94,6 +95,28 @@ export function startApp({ tunnel, session }) {
     }
   }
   $('#emptyShare').onclick = share;
+
+  /** Hides the window being shared, so our own tile is the only place it shows, or brings it back. */
+  let toldHide = false;
+  async function hideWindow(share, on) {
+    try {
+      await share.setHidden(on);
+      if (on && share.hidden && !toldHide) {
+        toldHide = true;
+        toast({
+          title: 'Window hidden, still streaming', kind: 'ok', timeout: 7000,
+          text: 'Watch it here. Click it in the taskbar, or press Ctrl+Shift+H, to get it back.',
+        });
+      }
+    } catch (e) {
+      toast({ title: 'Could not hide that window', text: e.message, kind: 'error' });
+    }
+  }
+  function toggleHidden() {
+    const shares = [...session.shares.values()].filter((s) => s.canHide);
+    const on = shares.some((s) => !s.hidden);
+    for (const s of shares) hideWindow(s, on);
+  }
 
   /** The "with sound" switch: what new shares start with, applied to running ones too. */
   function setShareSound(on) {
@@ -343,7 +366,10 @@ export function startApp({ tunnel, session }) {
     share.on('change', () => {
       if (told || !share.cfg || share.sound.state === 'starting') return;
       told = true;
-      toast({ title: 'Sharing started', text: `${share.summary()}\nSound: ${share.sound.text}`, kind: 'ok', timeout: 5000 });
+      toast({ title: 'Sharing started', text: `${share.summary()}\nSound: ${share.sound.text}`, kind: 'ok',
+        timeout: share.canHide ? 8000 : 5000,
+        actions: share.canHide ? [{ label: 'Hide that window', run: () => hideWindow(share, true) }] : [],
+      });
     });
   });
 
@@ -361,6 +387,7 @@ export function startApp({ tunnel, session }) {
       return;
     }
     if (e.shiftKey && k === 's') { e.preventDefault(); share(); }
+    else if (e.shiftKey && k === 'h') { e.preventDefault(); toggleHidden(); }
     else if (e.shiftKey && k === 'a') { e.preventDefault(); setShareSound(!settings.get().shareAudio); }
     else if (e.shiftKey && k === 'm') { e.preventDefault(); setCompact(!app.classList.contains('compact')); }
     else if (!e.shiftKey && k === 'm') { e.preventDefault(); mic(); }

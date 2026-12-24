@@ -23,7 +23,7 @@ public sealed class Options
     public string? CaptureSource { get; private set; }
     /// <summary>Show a moving test card window (off screen) that tests can share.</summary>
     public string? TestPattern { get; private set; }
-    /// <summary>With --test-pattern: run only the card, in a process that plays these tones inaudibly (Hz, comma separated).</summary>
+    /// <summary>With --test-pattern: run only the card, in a process that plays these tones inaudibly (Hz, comma separated; "" for a silent, ordinary window kept off screen).</summary>
     public double[]? TestTone { get; private set; }
     /// <summary>Extra switches for the browser engine (development).</summary>
     public string? BrowserArgs { get; private set; }
@@ -50,7 +50,7 @@ public sealed class Options
                 case "--capture-source": o.CaptureSource = Next(); break;
                 case "--test-pattern": o.TestPattern = Next(); break;
                 case "--test-tone":
-                    o.TestTone = Next().Split(',').Select(x => double.Parse(x, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+                    o.TestTone = Next().Split(',', StringSplitOptions.RemoveEmptyEntries).Select(x => double.Parse(x, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
                     break;
                 case "--browser-args": o.BrowserArgs = Next(); break;
                 case "--selftest": o.SelfTest = true; o.Offscreen = true; break;

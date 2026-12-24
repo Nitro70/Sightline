@@ -14,17 +14,20 @@ internal sealed class TestPattern : Form
 {
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 15 };
     private readonly DateTime _start = DateTime.UtcNow;
+    private readonly bool _plain;
     private int _frame;
 
-    public TestPattern(string title)
+    /// <param name="plain">An ordinary opaque window, kept off screen: for checking what happens to a window's styles.</param>
+    public TestPattern(string title, bool plain = false)
     {
+        _plain = plain;
         Text = title;
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         StartPosition = FormStartPosition.Manual;
-        Location = Screen.PrimaryScreen!.Bounds.Location;
+        Location = plain ? new Point(-22000, -22000) : Screen.PrimaryScreen!.Bounds.Location;
         ClientSize = new Size(1280, 720);
-        Opacity = 1.4 / 255;
+        if (!plain) Opacity = 2.4 / 255;
         DoubleBuffered = true;
         _timer.Tick += (_, _) => { _frame++; Invalidate(); };
         _timer.Start();
@@ -38,7 +41,8 @@ internal sealed class TestPattern : Form
         {
             var cp = base.CreateParams;
             // Created as a tool window so no taskbar button appears; see OnShown.
-            cp.ExStyle |= Native.WS_EX_NOACTIVATE | Native.WS_EX_TOOLWINDOW | Native.WS_EX_TRANSPARENT;
+            cp.ExStyle |= Native.WS_EX_NOACTIVATE | Native.WS_EX_TOOLWINDOW;
+            if (!_plain) cp.ExStyle |= Native.WS_EX_TRANSPARENT;
             return cp;
         }
     }

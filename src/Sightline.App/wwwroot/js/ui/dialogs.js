@@ -170,16 +170,18 @@ export function openInvite({ tunnel }) {
 let openPopover = null;
 
 /** The quality panel for one of our own shares, anchored to the button that opened it. */
-export function shareOptions(share, anchor) {
+export function shareOptions(share, anchor, onHide) {
   openPopover?.();
   const detected = h('div.detected');
-  const soundRow = h('div');
+  const soundRow = h('div'), hideRow = h('div');
   const draw = () => {
     const sounding = share.sound.state === 'on' || share.sound.state === 'starting';
     soundRow.replaceChildren(row('Sound', share.sound.text, toggle(sounding, (v) => {
       settings.set({ shareAudio: v });
       share.setSound(v);
     })));
+    hideRow.replaceChildren(share.canHide
+      ? row('Hide the real window', 'It keeps streaming. Watch it here.', toggle(share.hidden, (v) => onHide(share, v))) : '');
     const src = share.source, c = share.cfg;
     detected.replaceChildren(
       h('div', 'Source: ', h('b', src.width ? `${src.width}×${src.height}` : 'measuring'), src.width ? `, up to ${src.maxFps} fps` : ''),
@@ -202,7 +204,7 @@ export function shareOptions(share, anchor) {
     row('Frame rate', null, select(RATES, share.opts.fps, (v) => set({ fps: v }))),
     row('Quality', null, select(QUALITIES, share.opts.quality, (v) => set({ quality: v }))),
     row('Format', null, select(CODECS, share.opts.codec, (v) => set({ codec: v }))),
-    soundRow);
+    soundRow, hideRow);
   document.getElementById('modals').append(el);
   const a = anchor.getBoundingClientRect();
   const w = 318, hgt = el.offsetHeight;

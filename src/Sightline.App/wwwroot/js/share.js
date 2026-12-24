@@ -33,9 +33,13 @@ export class LocalShare extends Emitter {
   stats = { captureFps: 0, fps: 0, bitrate: 0, dropped: 0, rtt: 0, viewers: 0, target: 0 };
   /** The sound sent along: state is off, starting, on, none (nothing to send, see text) or failed. */
   sound = { state: 'off', text: 'Sound is off', name: '' };
+  /** The shared window can be put out of sight while it keeps streaming. */
+  canHide = false;
+  hidden = false;
   recorders = new Set();
 
   #session;
+  #offHost = null;
   #reader = null;
   #encoder = null;
   #audio = null;
@@ -98,7 +102,28 @@ export class LocalShare extends Emitter {
     this.#timers.push(setInterval(() => this.#tick(), 1000));
     this.#timers.push(setInterval(() => this.#stillCheck(), 150));
     if (this.opts.sound) this.setSound(true);
+    this.#offHost = host.on((m) => {
+      if (m.evt !== 'window.shown' || !this.hidden || m.hwnd !== this.#origin?.id) return;
+      this.hidden = false;
+      this.emit('change');
+    });
     this.#resolveLabel();
+  }
+
+  // ------------------------------------------------------------ hiding the shared window
+
+  /** Puts the shared window out of sight, or brings it back. It streams on either way. */
+  async setHidden(on) {
+    if (!this.canHide || this.hidden === on || this.stopped) return;
+    const hwnd = this.#origin.id;
+    if (on) await host.call('window.hide', { hwnd });
+    else await host.call('window.show', { hwnd, activate: true });
+    if (this.stopped) { // it ended meanwhile
+      host.send('window.show', { hwnd });
+      return;
+    }
+    this.hidden = on;
+    this.emit('change');
   }
 
   // ------------------------------------------------------------ sound
@@ -182,7 +207,12 @@ export class LocalShare extends Emitter {
       if (d) label = d.name;
     } else {
       try {
-        const title = String(await host.call('windowTitle', { hwnd: t.id }) || '').trim();
+        const info = await host.call('window.info', { hwnd: t.id });
+        if (info.canHide && !this.canHide && !this.stopped) {
+          this.canHide = true;
+          this.emit('change');
+        }
+        const title = String(info.title || '').trim();
         if (title) label = title.length > 48 ? title.slice(0, 47) + '…' : title;
       } catch {}
     }
@@ -614,6 +644,8 @@ export class LocalShare extends Emitter {
     try { this.#last?.close(); } catch {}
     this.#last = null;
     this.#stopSound();
+    if (this.canHide) host.send('window.show', { hwnd: this.#origin.id });
+    this.#offHost?.();
     for (const t of this.media.getTracks()) t.stop();
     this.#broadcast({ t: 'stream-close', id: this.id });
     this.#viewers.clear();

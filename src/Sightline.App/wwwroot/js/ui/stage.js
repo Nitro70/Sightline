@@ -87,6 +87,11 @@ class Tile {
     const tools = [];
     if (s.local) {
       tools.push(this.#tool('sliders', 'Quality', (e) => this.stage.onShareOptions?.(s, e.currentTarget)));
+      if (s.canHide) {
+        tools.push(this.#tool(s.hidden ? 'eye' : 'eyeOff',
+          s.hidden ? 'Bring the real window back  (Ctrl+Shift+H)' : 'Hide the real window, watch it here  (Ctrl+Shift+H)',
+          () => this.stage.onHide?.(s, !s.hidden), s.hidden ? 'on' : ''));
+      }
       const sounding = s.sound.state === 'on' || s.sound.state === 'starting';
       tools.push(this.#tool(sounding ? 'music' : 'musicOff', `${sounding ? 'Stop sending sound' : 'Send sound'}  (${s.sound.text})`,
         () => s.setSound(!sounding), sounding ? 'on' : ''));
@@ -128,13 +133,7 @@ class Tile {
     this.noteEl.classList.toggle('hidden', !note);
     this.noteEl.replaceChildren(note ? h('div.inner', note) : '');
 
-    const badges = [];
-    if (this.#recorder) badges.push(h('span.badge.rec', 'REC'));
-    if (s.local) {
-      if (s.recorders.size) badges.push(h('span.badge.rec', 'Being recorded'));
-      if (s.stats.viewers) badges.push(h('span.badge', icon('eye'), String(s.stats.viewers)));
-    }
-    this.badgesEl.replaceChildren(...badges);
+    this.#renderBadges();
     this.renderStats();
   }
 
@@ -143,8 +142,8 @@ class Tile {
     const show = settings.get().stats && !this.popout;
     this.statsEl.classList.toggle('hidden', !show);
     if (s.local) {
-      const badge = this.badgesEl.querySelector('.badge:not(.rec)');
-      if (!!badge !== !!st.viewers || (badge && badge.textContent !== String(st.viewers))) this.#renderBadgesOnly();
+      const badge = this.badgesEl.querySelector('.badge.viewers');
+      if (!!badge !== !!st.viewers || (badge && badge.textContent !== String(st.viewers))) this.#renderBadges();
     }
     if (!show) return;
     const c = s.cfg;
@@ -167,13 +166,14 @@ class Tile {
     this.statsEl.textContent = lines.filter(Boolean).join('\n');
   }
 
-  #renderBadgesOnly() {
+  #renderBadges() {
     const s = this.stream;
     const badges = [];
     if (this.#recorder) badges.push(h('span.badge.rec', 'REC'));
     if (s.local) {
       if (s.recorders.size) badges.push(h('span.badge.rec', 'Being recorded'));
-      if (s.stats.viewers) badges.push(h('span.badge', icon('eye'), String(s.stats.viewers)));
+      if (s.hidden) badges.push(h('span.badge.away', icon('eyeOff'), 'Window hidden'));
+      if (s.stats.viewers) badges.push(h('span.badge.viewers', icon('eye'), String(s.stats.viewers)));
     }
     this.badgesEl.replaceChildren(...badges);
   }
@@ -359,6 +359,7 @@ export class Stage {
   focusKey = null;
   selectedKey = null;
   onShareOptions = null;
+  onHide = null;
   #z = 1;
   #focusMain = h('div.focus-main');
   #strip = h('div.strip');
