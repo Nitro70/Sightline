@@ -13,6 +13,9 @@ internal sealed class AppHost : IDisposable
     private readonly Tunnel _tunnel;
     private readonly WebAssets _assets;
     private readonly List<ShellWindow> _popouts = new();
+    private readonly Dictionary<int, SoundCapture> _sounds = new();
+    private int _nextSound;
+    private int _soundBacklog;
     private readonly object _logGate = new();
     private readonly string _logPath;
     private Task<CoreWebView2Environment>? _environment;
@@ -138,7 +141,11 @@ internal sealed class AppHost : IDisposable
         };
         core.NavigationStarting += (_, e) =>
         {
-            if (e.Uri.StartsWith(WebAssets.Origin, StringComparison.OrdinalIgnoreCase) || e.Uri == "about:blank") return;
+            if (e.Uri.StartsWith(WebAssets.Origin, StringComparison.OrdinalIgnoreCase) || e.Uri == "about:blank")
+            {
+                if (win.Kind == WindowKind.Main) StopSounds(); // a reloaded page has forgotten its shares
+                return;
+            }
             e.Cancel = true;
             OpenExternal(e.Uri);
         };
@@ -286,6 +293,8 @@ internal sealed class AppHost : IDisposable
             case "win.flash": if (!win.IsActive && !Options.Offscreen) Native.Flash(win.Handle); return null;
             case "displays": return Displays.All();
             case "windowTitle": return Native.WindowTitle(new IntPtr((long?)o["hwnd"] ?? 0));
+            case "sound.start": return StartSound(win, o);
+            case "sound.stop": StopSound((int?)o["sound"] ?? 0); return null;
             case "openUrl": OpenExternal((string?)o["url"] ?? ""); return null;
             case "saveFile": return SaveFile(o);
             case "reveal": Reveal((string?)o["path"] ?? ""); return null;
@@ -329,6 +338,55 @@ internal sealed class AppHost : IDisposable
         if (Options.Offscreen) { Log("would open " + uri.Host); return; }
         try { Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true }); }
         catch (Exception ex) { Log("open url: " + ex.Message); }
+    }
+
+    // ------------------------------------------------------------ shared sound
+
+    /// <summary>
+    /// Starts recording the sound that belongs to a share: the whole PC for a
+    /// screen, one program for a window. The sound follows as "pcm" events.
+    /// </summary>
+    private object StartSound(ShellWindow win, JsonObject o)
+    {
+        var target = (bool?)o["system"] == true ? SoundTarget.WholePc((int)win.Web.CoreWebView2.BrowserProcessId) : SoundTarget.ForWindow(new IntPtr((long?)o["hwnd"] ?? 0));
+        if (target.ProcessId == 0) return new { sound = 0, name = target.Name, reason = target.Reason };
+        int id = ++_nextSound;
+        _sounds[id] = new SoundCapture(target,
+            block =>
+            {
+                // If the window is stuck, drop sound instead of piling it up.
+                if (Volatile.Read(ref _soundBacklog) > 25) return;
+                string data = Convert.ToBase64String(block);
+                Interlocked.Increment(ref _soundBacklog);
+                Later(() =>
+                {
+                    Interlocked.Decrement(ref _soundBacklog);
+                    if (_sounds.ContainsKey(id)) Post(win, new { evt = "pcm", sound = id, data });
+                }, () => Interlocked.Decrement(ref _soundBacklog));
+            },
+            error => Later(() =>
+            {
+                if (!_sounds.ContainsKey(id)) return;
+                if (error != null) { Log("sound capture: " + error); StopSound(id); }
+                Post(win, new { evt = "sound", sound = id, error });
+            }));
+        return new { sound = id, name = target.Name, reason = (string?)null };
+
+        void Later(Action run, Action? failed = null)
+        {
+            try { win.BeginInvoke(run); }
+            catch (InvalidOperationException) { failed?.Invoke(); } // the window is closing
+        }
+    }
+
+    private void StopSound(int id)
+    {
+        if (_sounds.Remove(id, out var s)) s.Dispose();
+    }
+
+    private void StopSounds()
+    {
+        foreach (int id in _sounds.Keys.ToArray()) StopSound(id);
     }
 
     // ------------------------------------------------------------ files
@@ -428,6 +486,7 @@ internal sealed class AppHost : IDisposable
 
     public void Dispose()
     {
+        StopSounds();
         _tunnel.Dispose();
         _testPattern?.Dispose();
     }

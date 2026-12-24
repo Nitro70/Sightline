@@ -258,14 +258,9 @@ export class Session extends Emitter {
   async startShare(options = {}) {
     const s = settings.get();
     const maxHz = Math.max(60, ...(host.info.displays || []).map((d) => d.hz));
-    const wantAudio = options.audio ?? s.shareAudio;
     const media = await navigator.mediaDevices.getDisplayMedia({
       video: { frameRate: { ideal: maxHz }, width: { ideal: 7680 }, height: { ideal: 4320 }, cursor: 'always' },
-      audio: wantAudio
-        ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2, restrictOwnAudio: true, suppressLocalAudioPlayback: false }
-        : false,
-      systemAudio: wantAudio ? 'include' : 'exclude',
-      windowAudio: wantAudio ? 'system' : 'exclude',
+      audio: false, // the share records its own sound, see sound.js
       selfBrowserSurface: 'include',
       surfaceSwitching: 'exclude',
       monitorTypeSurfaces: 'include',
@@ -275,6 +270,7 @@ export class Session extends Emitter {
     this.#nextShare = (id % 200) + 1;
     const share = new LocalShare(this, id, media, {
       resolution: s.resolution, fps: s.fps, quality: s.quality, codec: s.codec,
+      sound: options.sound ?? s.shareAudio,
     });
     this.shares.set(id, share);
     share.on('stop', () => {

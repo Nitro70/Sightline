@@ -31,6 +31,7 @@ internal static class Program
 
         ApplicationConfiguration.Initialize();
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+        if (options.TestTone != null) return TestTone.Run(options.TestPattern ?? "Sightline Tone Card", options.TestTone);
 
         // One window per profile: a second start brings the first to the front.
         string id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(options.Profile.ToLowerInvariant())))[..16];

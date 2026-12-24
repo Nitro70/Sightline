@@ -62,6 +62,17 @@ internal static class Native
     public static extern IntPtr SetWindowLongPtr(IntPtr hwnd, int index, IntPtr value);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetWindowText(IntPtr hwnd, System.Text.StringBuilder text, int max);
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+    private delegate bool EnumProc(IntPtr hwnd, IntPtr l);
+    [DllImport("user32.dll")]
+    private static extern bool EnumChildWindows(IntPtr parent, EnumProc fn, IntPtr l);
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr OpenProcess(uint access, bool inherit, uint processId);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "QueryFullProcessImageNameW")]
+    private static extern bool QueryFullProcessImageName(IntPtr process, uint flags, System.Text.StringBuilder name, ref uint size);
+    [DllImport("kernel32.dll")]
+    private static extern bool CloseHandle(IntPtr handle);
     [DllImport("dwmapi.dll")]
     public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
 
@@ -69,6 +80,33 @@ internal static class Native
     {
         var sb = new System.Text.StringBuilder(256);
         return GetWindowText(hwnd, sb, sb.Capacity) > 0 ? sb.ToString() : "";
+    }
+
+    /// <summary>The process a window belongs to, or 0. Store apps sit in a frame owned by another process; this finds the app.</summary>
+    public static int WindowProcess(IntPtr hwnd)
+    {
+        if (GetWindowThreadProcessId(hwnd, out uint owner) == 0) return 0;
+        if (!Path.GetFileName(ProcessPath((int)owner)).Equals("ApplicationFrameHost.exe", StringComparison.OrdinalIgnoreCase)) return (int)owner;
+        uint app = 0;
+        EnumChildWindows(hwnd, (child, _) =>
+        {
+            GetWindowThreadProcessId(child, out uint pid);
+            if (pid != 0 && pid != owner) app = pid;
+            return app == 0;
+        }, IntPtr.Zero);
+        return (int)app;
+    }
+
+    /// <summary>Full path of a process's exe, or "". Works for programs running as administrator too.</summary>
+    public static string ProcessPath(int processId)
+    {
+        IntPtr p = OpenProcess(0x1000, false, (uint)processId); // PROCESS_QUERY_LIMITED_INFORMATION
+        if (p == IntPtr.Zero) return "";
+        var sb = new System.Text.StringBuilder(1024);
+        uint n = (uint)sb.Capacity;
+        bool ok = QueryFullProcessImageName(p, 0, sb, ref n);
+        CloseHandle(p);
+        return ok ? sb.ToString() : "";
     }
 
     public static void Flash(IntPtr hwnd)

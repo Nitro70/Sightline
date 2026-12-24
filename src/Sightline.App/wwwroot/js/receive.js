@@ -189,7 +189,11 @@ export class RemoteStream extends Emitter {
 
   setAudioFormat(format) {
     if (this.closed) return;
-    this.hasAudio = true;
+    this.hasAudio = !format.off;
+    if (format.off) {
+      this.emit('change');
+      return;
+    }
     this.#audio ??= new AudioReceiver();
     this.#audio.setVolume(this.volume);
     this.#audio.setMuted(this.muted);

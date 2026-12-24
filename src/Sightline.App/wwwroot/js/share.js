@@ -1,9 +1,10 @@
 // Sending: one shared screen or window, encoded once and sent to everyone
-// connected, plus the microphone.
+// connected, together with the sound that belongs to it, plus the microphone.
 import { Emitter, wallNow, clamp } from './util.js';
 import { KIND, FLAG_KEY, MIC_STREAM, packMedia } from './protocol.js';
 import { pickEncoder, preferenceOrder, targetBitrate, fitSize, FAMILY_NAMES } from './codecs.js';
 import { AudioSender } from './audio.js';
+import { SoundCapture, SOUND_FORMAT } from './sound.js';
 import { host } from './host.js';
 
 const SIZE_SETTLE_MS = 350; // a window being dragged changes size every frame; wait for it to stop
@@ -30,13 +31,15 @@ export class LocalShare extends Emitter {
   /** What is being sent right now. */
   cfg = null;
   stats = { captureFps: 0, fps: 0, bitrate: 0, dropped: 0, rtt: 0, viewers: 0, target: 0 };
-  audioFormat = null;
+  /** The sound sent along: state is off, starting, on, none (nothing to send, see text) or failed. */
+  sound = { state: 'off', text: 'Sound is off', name: '' };
   recorders = new Set();
 
   #session;
   #reader = null;
   #encoder = null;
   #audio = null;
+  #capture = null;
   #viewers = new Map();
   #seq = 0;
   #frameTimes = new Map();
@@ -72,7 +75,6 @@ export class LocalShare extends Emitter {
     this.id = id;
     this.media = media;
     this.video = media.getVideoTracks()[0];
-    this.audioTrack = media.getAudioTracks()[0] || null;
     this.opts = { ...opts };
     const s = this.video.getSettings ? this.video.getSettings() : {};
     this.surface = s.displaySurface || 'monitor';
@@ -82,7 +84,12 @@ export class LocalShare extends Emitter {
   }
 
   get owner() { return 'You'; }
-  get hasAudio() { return !!this.audioTrack; }
+  get hasAudio() { return this.sound.state === 'on'; }
+  /** The capture's window handle or screen, from the engine's name for it: "window:<handle>:0" or "screen:<id>:0". */
+  get #origin() {
+    const m = /^(window|screen):(-?\d+)/.exec(this.video.label || '');
+    return m && { screen: m[1] === 'screen', id: Number(m[2]) };
+  }
 
   start() {
     const processor = new MediaStreamTrackProcessor({ track: this.video, maxBufferSize: 2 });
@@ -90,34 +97,92 @@ export class LocalShare extends Emitter {
     this.#pump();
     this.#timers.push(setInterval(() => this.#tick(), 1000));
     this.#timers.push(setInterval(() => this.#stillCheck(), 150));
-    if (this.audioTrack) {
-      this.#audio = new AudioSender(this.audioTrack, {
-        stream: this.id,
-        bitrate: 160000,
-        send: (buf) => this.#sendAudio(buf),
-        onFormat: (format) => {
-          this.audioFormat = format;
-          this.#broadcast({ t: 'stream-audio', id: this.id, ...format });
-        },
-      });
-      this.#audio.start();
-      this.audioTrack.addEventListener('ended', () => { this.#audio?.stop(); this.#audio = null; });
-    }
+    if (this.opts.sound) this.setSound(true);
     this.#resolveLabel();
   }
 
+  // ------------------------------------------------------------ sound
+
+  /**
+   * Turns this share's sound on or off. A screen brings the whole PC's sound
+   * (without Sightline's own), a window only the program it belongs to.
+   */
+  async setSound(on) {
+    this.opts.sound = on;
+    if (on === (this.sound.state === 'on' || this.sound.state === 'starting')) return;
+    this.#stopSound();
+    if (!on) { this.#setSoundState('off', 'Sound is off'); return; }
+
+    const t = this.#origin;
+    const system = t ? t.screen : this.surface === 'monitor';
+    if (!t && !system) { this.#setSoundState('none', 'There is no sound to send for this'); return; }
+    this.#setSoundState('starting', 'Starting sound');
+    const audio = new AudioSender(null, { stream: this.id, bitrate: 160000, send: (buf) => this.#sendAudio(buf) });
+    let name = '';
+    const capture = new SoundCapture({
+      onData: (data) => audio.encode(data),
+      onState: (error) => {
+        if (this.#capture !== capture) return;
+        if (error) {
+          console.warn('sound capture:', error);
+          this.#stopSound();
+          this.#setSoundState('failed', 'Windows could not record the sound');
+        } else {
+          this.#setSoundState('on', system ? 'Everything playing on this PC' : `Only ${name}`, name);
+        }
+      },
+    });
+    this.#capture = capture;
+    this.#audio = audio;
+    try {
+      const r = await capture.start(system ? { system: true } : { hwnd: t.id });
+      if (this.#capture !== capture) return;
+      name = r.name;
+      if (r.sound) return;
+      this.#stopSound();
+      this.#setSoundState('none', {
+        self: 'Sightline sends no sound for its own window, it would echo',
+        shell: 'File Explorer has no sound of its own',
+      }[r.reason] || 'The app behind this window was not found');
+    } catch (e) {
+      if (this.#capture !== capture) return;
+      console.warn('sound capture:', e.message);
+      this.#stopSound();
+      this.#setSoundState('failed', 'Windows could not record the sound');
+    }
+  }
+
+  #stopSound() {
+    this.#capture?.stop();
+    this.#audio?.stop();
+    this.#capture = this.#audio = null;
+  }
+
+  #setSoundState(state, text, name = '') {
+    const had = this.hasAudio;
+    this.sound = { state, text, name };
+    if (had !== this.hasAudio) this.#broadcast(this.#describeSound());
+    this.emit('change');
+  }
+
+  #describeSound() {
+    return { t: 'stream-audio', id: this.id, ...(this.hasAudio ? SOUND_FORMAT : { off: true }) };
+  }
+
+  /** Tests only, see SoundCapture.gain. */
+  set soundGain(v) { if (this.#capture) this.#capture.gain = v; }
+
   async #resolveLabel() {
-    // The engine names a capture "window:<handle>:0" or "screen:<id>:0"; ask the app for something readable.
-    const m = /^(window|screen):(-?\d+)/.exec(this.video.label || '');
-    if (!m) return;
+    const t = this.#origin;
+    if (!t) return;
     let label = this.label;
-    if (m[1] === 'screen') {
+    if (t.screen) {
       const displays = host.info.displays || [];
       const d = displays.length > 1 && displays.find((x) => x.width === this.source.width && x.height === this.source.height);
       if (d) label = d.name;
     } else {
       try {
-        const title = String(await host.call('windowTitle', { hwnd: Number(m[2]) }) || '').trim();
+        const title = String(await host.call('windowTitle', { hwnd: t.id }) || '').trim();
         if (title) label = title.length > 48 ? title.slice(0, 47) + '…' : title;
       } catch {}
     }
@@ -138,7 +203,7 @@ export class LocalShare extends Emitter {
     this.#forceKey = true;
     this.#needPlan = true; // the newcomer may not decode the current codec
     peer.send(this.describe());
-    if (this.audioFormat) peer.send({ t: 'stream-audio', id: this.id, ...this.audioFormat });
+    if (this.hasAudio) peer.send(this.#describeSound());
   }
 
   removeViewer(peer) {
@@ -548,7 +613,7 @@ export class LocalShare extends Emitter {
     try { this.#encoder?.close(); } catch {}
     try { this.#last?.close(); } catch {}
     this.#last = null;
-    this.#audio?.stop();
+    this.#stopSound();
     for (const t of this.media.getTracks()) t.stop();
     this.#broadcast({ t: 'stream-close', id: this.id });
     this.#viewers.clear();

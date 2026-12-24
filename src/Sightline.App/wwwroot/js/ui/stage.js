@@ -87,6 +87,9 @@ class Tile {
     const tools = [];
     if (s.local) {
       tools.push(this.#tool('sliders', 'Quality', (e) => this.stage.onShareOptions?.(s, e.currentTarget)));
+      const sounding = s.sound.state === 'on' || s.sound.state === 'starting';
+      tools.push(this.#tool(sounding ? 'music' : 'musicOff', `${sounding ? 'Stop sending sound' : 'Send sound'}  (${s.sound.text})`,
+        () => s.setSound(!sounding), sounding ? 'on' : ''));
       tools.push(this.#tool('popout', 'Pop out', () => this.togglePopout(), 'opt'));
       tools.push(this.#tool('fullscreen', 'Full screen', () => this.toggleFullscreen(), 'opt'));
       tools.push(this.#tool('x', 'Stop sharing', () => s.stop(), 'stop'));
@@ -151,6 +154,7 @@ class Tile {
         `source  ${s.source.width}×${s.source.height}  ${Math.round(st.captureFps)} fps`,
         c ? `sending ${c.width}×${c.height}  ${Math.round(st.fps)}/${c.fps} fps` : 'sending nothing yet',
         c ? `${FAMILY_NAMES[c.family]} ${c.hardware ? 'hardware' : 'software'}  ${fmtBitrate(st.bitrate)}` : '',
+        `sound   ${s.sound.state === 'on' ? s.sound.name : s.sound.state}`,
         `${st.viewers} watching${st.rtt ? `  ${Math.round(st.rtt)} ms` : ''}${st.dropped + (st.paced || 0) ? `  ${st.dropped + (st.paced || 0)} held back` : ''}`,
       ];
     } else {

@@ -7,7 +7,7 @@ decides how to lay the streams out and how big they are.
 
 ![Two screens side by side](docs/both.png)
 
-> **Status: first release, 0.1.0.** It has been tested end to end with two copies of the app on
+> **Status: early release, 0.2.0.** It has been tested end to end with two copies of the app on
 > one PC, talking over a private test network on that PC. It has **not** yet been used between two
 > real PCs over the real Tailscale service, so expect rough edges and please report them. See
 > [What has been tested](#what-has-been-tested).
@@ -26,6 +26,9 @@ decides how to lay the streams out and how big they are.
   - *Pop out*: any stream in its own window, on any monitor, always on top if you want.
   - *Compact view*: the window becomes just the picture.
   - Full screen, zoom and pan with the mouse wheel, fit or fill.
+- **Share with sound, or without.** A whole screen sends everything playing on the PC except
+  Sightline itself, so nobody hears their own voice come back. A window sends only the sound of
+  the app it belongs to. Switch it on or off before or during a share.
 - **Finds the best quality by itself.** Sightline measures the real size of what you share and
   the refresh rate of the monitor it is on, then picks the best video format your graphics card
   and the other PC can both handle (AV1, H.264, VP9, VP8; HEVC is there as an experiment). The
@@ -36,9 +39,8 @@ decides how to lay the streams out and how big they are.
   while sharing.
 - **Calls ask first.** Nobody sees anything until you accept. Devices you trust can be set to
   connect without asking.
-- **Also:** microphone, the shared PC's sound (when sharing a whole screen), text chat, screenshots,
-  recording a stream to a file, a details overlay (resolution, frame rate, bitrate, delay, direct
-  or relayed).
+- **Also:** microphone, text chat, screenshots, recording a stream to a file, a details overlay
+  (resolution, frame rate, bitrate, delay, direct or relayed).
 
 | One large | Free placement |
 |---|---|
@@ -91,6 +93,7 @@ The **Add someone** button in the app walks through this.
 | Keys | Does |
 |---|---|
 | Ctrl+Shift+S | Share a screen or window |
+| Ctrl+Shift+A | Share with sound on or off |
 | Ctrl+M | Microphone on or off |
 | Ctrl+1, Ctrl+2, Ctrl+3 | Side by side, one large, free placement |
 | Alt+1 to Alt+9 | Put that stream in front |
@@ -99,6 +102,17 @@ The **Add someone** button in the app walks through this.
 | Ctrl+B | People panel |
 | Ctrl+J | Chat |
 | Ctrl+I | Stream details |
+
+### Sound: what to expect
+
+- The sound of a window is the sound of its whole app: sharing one browser window sends the sound
+  of all that browser's tabs and windows, because Windows mixes them together.
+- An app you mute in the Windows volume mixer is also silent for the people watching.
+- File Explorer windows and Sightline's own window send no sound.
+- Apps that show a web page through Microsoft's WebView2 (the new Teams is one) can stay silent
+  when you share only their window. Share the whole screen for those.
+- Windows 10 needs version 2004 or newer for this. If the sound cannot be recorded, the picture is
+  shared without it and the app says so.
 
 ### Where things are kept
 
@@ -150,7 +164,8 @@ Not tested yet:
 
 - two different PCs on the real Tailscale service, across the internet or a NAT. Against the real
   service the app has only been taken as far as producing the sign-in link.
-- sharing the PC's sound (the test never plays or records real sound)
+- shared sound from real apps, by ear. It was measured with test programs playing tones nobody can
+  hear: a window sent only its own app's tone, a screen sent every tone except Sightline's own
 - HEVC, beyond a short encode and decode round trip in the self-test
 - PCs with other graphics cards, high-DPI mixes, more than two people in one session
 - Windows 10
@@ -164,9 +179,11 @@ tools/build.sh            # debug build
 tools/build.sh release    # single-file Sightline.exe in bin/publish
 tools/test-tunnel.sh      # Go tests for the tunnel
 node tools/e2e.mjs        # end-to-end test, two off-screen windows
+node tools/e2e.mjs --sound  # shared sound: which app is heard, and which is not
 ```
 
-The tests run their windows off screen and never capture a real screen. On Windows, the first run
+The tests run their windows off screen and never capture a real screen. The sound test does listen
+to what the PC is playing for a few seconds, in memory only, to look for its own test tones. On Windows, the first run
 of a test can bring up one Windows Firewall alert for the test tunnel; the scripts keep that
 program at a fixed path so it is not asked again.
 

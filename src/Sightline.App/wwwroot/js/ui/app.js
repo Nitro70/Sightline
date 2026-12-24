@@ -95,6 +95,14 @@ export function startApp({ tunnel, session }) {
   }
   $('#emptyShare').onclick = share;
 
+  /** The "with sound" switch: what new shares start with, applied to running ones too. */
+  function setShareSound(on) {
+    settings.set({ shareAudio: on });
+    for (const s of session.shares.values()) s.setSound(on);
+  }
+  $('#emptySound').onchange = (e) => setShareSound(e.target.checked);
+  settings.on((s, patch) => { if ('shareAudio' in patch) renderDock(); });
+
   async function mic() {
     try {
       await session.toggleMic();
@@ -131,6 +139,9 @@ export function startApp({ tunnel, session }) {
     const parts = [];
     parts.push(dockBtn(shares ? 'plus' : 'share', shares ? 'Share another screen or window' : 'Share a screen or window  (Ctrl+Shift+S)', share,
       shares ? '' : 'primary wide', shares ? '' : 'Share screen'));
+    parts.push(dockBtn(s.shareAudio ? 'music' : 'musicOff',
+      `Share with sound: ${s.shareAudio ? 'on' : 'off'}  (Ctrl+Shift+A)`,
+      () => setShareSound(!s.shareAudio), 'sound wide' + (s.shareAudio ? ' on' : ''), shares ? '' : s.shareAudio ? 'With sound' : 'No sound'));
     if (shares) {
       parts.push(dockBtn('shareOff', 'Stop sharing', () => session.stopAllShares(), 'live wide', shares > 1 ? `Stop ${shares} shares` : 'Stop sharing'));
     }
@@ -158,6 +169,7 @@ export function startApp({ tunnel, session }) {
   function renderEmpty() {
     const has = session.streams.length > 0;
     $('#empty').classList.toggle('hidden', has);
+    $('#emptySound').checked = settings.get().shareAudio;
     if (has) return;
     const peers = session.openPeers;
     if (peers.length) {
@@ -329,9 +341,9 @@ export function startApp({ tunnel, session }) {
   session.on('share-start', (share) => {
     let told = false;
     share.on('change', () => {
-      if (told || !share.cfg) return;
+      if (told || !share.cfg || share.sound.state === 'starting') return;
       told = true;
-      toast({ title: 'Sharing started', text: share.summary(), kind: 'ok', timeout: 5000 });
+      toast({ title: 'Sharing started', text: `${share.summary()}\nSound: ${share.sound.text}`, kind: 'ok', timeout: 5000 });
     });
   });
 
@@ -349,6 +361,7 @@ export function startApp({ tunnel, session }) {
       return;
     }
     if (e.shiftKey && k === 's') { e.preventDefault(); share(); }
+    else if (e.shiftKey && k === 'a') { e.preventDefault(); setShareSound(!settings.get().shareAudio); }
     else if (e.shiftKey && k === 'm') { e.preventDefault(); setCompact(!app.classList.contains('compact')); }
     else if (!e.shiftKey && k === 'm') { e.preventDefault(); mic(); }
     else if (k === 'b') { e.preventDefault(); setSidebar(!settings.get().sidebar); }

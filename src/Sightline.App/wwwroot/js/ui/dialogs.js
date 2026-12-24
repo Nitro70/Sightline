@@ -78,7 +78,7 @@ export function openSettings({ tunnel, session }) {
     row('Frame rate', 'Matched to the monitor being shared.', select(RATES, s.fps, (v) => settings.set({ fps: v }))),
     row('Quality', 'How much data to spend on the picture.', select(QUALITIES, s.quality, (v) => settings.set({ quality: v }))),
     row('Video format', 'Automatic uses the best one both ends can handle.', select(CODECS, s.codec, (v) => settings.set({ codec: v }))),
-    row('Share sound', 'Offer the PC\'s sound when sharing a whole screen.', toggle(s.shareAudio, (v) => settings.set({ shareAudio: v }))),
+    row('Share with sound', 'A whole screen sends the PC\'s sound, a window only the sound of its own app.', toggle(s.shareAudio, (v) => settings.set({ shareAudio: v }))),
 
     h('h4', 'Calls'),
     row('Microphone', null, micSelect),
@@ -173,7 +173,13 @@ let openPopover = null;
 export function shareOptions(share, anchor) {
   openPopover?.();
   const detected = h('div.detected');
+  const soundRow = h('div');
   const draw = () => {
+    const sounding = share.sound.state === 'on' || share.sound.state === 'starting';
+    soundRow.replaceChildren(row('Sound', share.sound.text, toggle(sounding, (v) => {
+      settings.set({ shareAudio: v });
+      share.setSound(v);
+    })));
     const src = share.source, c = share.cfg;
     detected.replaceChildren(
       h('div', 'Source: ', h('b', src.width ? `${src.width}×${src.height}` : 'measuring'), src.width ? `, up to ${src.maxFps} fps` : ''),
@@ -195,7 +201,8 @@ export function shareOptions(share, anchor) {
     row('Resolution', null, select(RESOLUTIONS, share.opts.resolution, (v) => set({ resolution: v }))),
     row('Frame rate', null, select(RATES, share.opts.fps, (v) => set({ fps: v }))),
     row('Quality', null, select(QUALITIES, share.opts.quality, (v) => set({ quality: v }))),
-    row('Format', null, select(CODECS, share.opts.codec, (v) => set({ codec: v }))));
+    row('Format', null, select(CODECS, share.opts.codec, (v) => set({ codec: v }))),
+    soundRow);
   document.getElementById('modals').append(el);
   const a = anchor.getBoundingClientRect();
   const w = 318, hgt = el.offsetHeight;

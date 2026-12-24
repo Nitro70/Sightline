@@ -111,7 +111,7 @@ export class AudioReceiver {
   }
 }
 
-/** Encodes one outgoing audio track (system sound or microphone) as Opus. */
+/** Encodes outgoing sound as Opus: a track (the microphone), or blocks handed to encode() when track is null. */
 export class AudioSender {
   format = null;
   level = 0;
@@ -134,6 +134,7 @@ export class AudioSender {
   }
 
   start() {
+    if (!this.#track) return;
     const processor = new MediaStreamTrackProcessor({ track: this.#track });
     this.#reader = processor.readable.getReader();
     this.#pump();
@@ -144,18 +145,23 @@ export class AudioSender {
       let r;
       try { r = await this.#reader.read(); } catch { break; }
       if (r.done || this.#stopped) break;
-      const data = r.value;
-      try {
-        if (!this.#encoder) this.#configure(data);
-        if (this.#encoder && this.#encoder.state === 'configured' && this.#encoder.encodeQueueSize < 20) {
-          this.#meter(data);
-          this.#encoder.encode(data);
-        }
-      } catch (e) {
-        console.warn('audio encode:', e.message);
-      } finally {
-        data.close();
+      this.encode(r.value);
+    }
+  }
+
+  /** Encodes one block and closes it. */
+  encode(data) {
+    try {
+      if (this.#stopped) return;
+      if (!this.#encoder) this.#configure(data);
+      if (this.#encoder.state === 'configured' && this.#encoder.encodeQueueSize < 20) {
+        this.#meter(data);
+        this.#encoder.encode(data);
       }
+    } catch (e) {
+      console.warn('audio encode:', e.message);
+    } finally {
+      data.close();
     }
   }
 

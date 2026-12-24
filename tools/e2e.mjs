@@ -3,6 +3,7 @@
 //
 //   node tools/e2e.mjs [--exe <Sightline.exe>] [--out <folder>] [--keep]
 //   node tools/e2e.mjs --congestion     a slow link: does the stream adapt and recover
+//   node tools/e2e.mjs --sound          does a window bring only its own app's sound, a screen everything else
 //   node tools/e2e.mjs --shots          screenshots of every screen, into --out
 //
 // Nothing shows on screen: both windows are started off screen and each shares
@@ -173,7 +174,8 @@ async function main() {
   log('sharing: Alpha to Bravo');
   await A.eval("document.getElementById('emptyShare').click()");
   await A.waitFor('sightline.session.shares.size === 1 && [...sightline.session.shares.values()][0].cfg', 'Alpha to start encoding', 30000);
-  const shareA = await A.eval(`(() => { const s = [...sightline.session.shares.values()][0]; return { cfg: { ...s.cfg, base: undefined }, source: s.source, key: s.key, surface: s.surface, audio: s.hasAudio }; })()`);
+  const shareA = await A.eval(`(() => { const s = [...sightline.session.shares.values()][0]; return { cfg: { ...s.cfg, base: undefined }, source: s.source, key: s.key, surface: s.surface, sound: s.sound }; })()`);
+  check('sharing a window of Sightline itself sends no sound', shareA.sound.state === 'none', shareA.sound);
   check('the share detects the size and top frame rate of its source',
     shareA.source.width >= 1280 && shareA.source.height >= 720 && shareA.source.maxFps >= 60, shareA.source);
   check('the picture is sent at the source size', shareA.cfg.width === (shareA.source.width & ~1) && shareA.cfg.height === (shareA.source.height & ~1), `${shareA.cfg.width}x${shareA.cfg.height} ${shareA.cfg.family} ${shareA.cfg.hardware ? 'hardware' : 'software'} @${shareA.cfg.fps}`);
@@ -475,6 +477,149 @@ async function congestion() {
   check('no script errors in either window', errs.length === 0, errs.slice(0, 5).join(' | '));
 }
 
+/**
+ * Sound. Two extra processes stand in for other programs, each playing its own
+ * tones too quiet or too high to hear. Alpha shares the window of the first one.
+ *
+ * The whole-PC checks do record this PC's real output for two seconds, in
+ * memory only, and keep nothing but the strength of the test tones.
+ */
+async function sound() {
+  mkdirSync(out, { recursive: true });
+  const dc = start(join(repo, 'build/devcontrol.exe'), ['--addr', '127.0.0.1:0'], 'devcontrol');
+  control = JSON.parse(await firstLine(dc)).control;
+  start(exe, ['--test-pattern', 'Sightline Tone One', '--test-tone', '1000'], 'tone one');
+  start(exe, ['--test-pattern', 'Sightline Tone Two', '--test-tone', '2000,21500'], 'tone two');
+  await sleep(1500);
+  launch('alpha', 'Alpha', 9361, 'Sightline Test Card A', ['--capture-source', 'Sightline Tone One']);
+  launch('bravo', 'Bravo', 9362, 'Sightline Test Card B');
+  // Charlie is the one window that may play: a tone of its own, as quiet as the others.
+  launch('charlie', 'Charlie', 9363, 'Sightline Test Card C', ['--browser-args', '--force-color-profile=srgb']);
+  A = await connect(9361, 'index.html', 40000);
+  B = await connect(9362, 'index.html', 40000);
+  const C = await connect(9363, 'index.html', 40000);
+  for (const p of [A, B, C]) {
+    await p.waitFor('!!window.sightline', 'the UI');
+    await p.eval("sightline.settings.set({ sounds: false, stats: true })");
+    await p.eval(`window.strength = (x, hz) => { // how loud one frequency is in mono 48 kHz samples
+      let re = 0, im = 0, sum = 0;
+      for (let i = 0; i < x.length; i++) {
+        const w = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / x.length), a = (2 * Math.PI * hz * i) / 48000;
+        re += x[i] * w * Math.cos(a); im += x[i] * w * Math.sin(a); sum += w;
+      }
+      return (2 * Math.hypot(re, im)) / sum;
+    };
+    window.record = async (target, tones) => {
+      const { SoundCapture } = await import('/js/sound.js');
+      const got = []; let n = 0, fail = null;
+      const c = new SoundCapture({
+        onData: (d) => { const f = new Float32Array(d.numberOfFrames * 2); d.copyTo(f, { planeIndex: 0 }); for (let i = 0; i < f.length; i += 2) got.push(f[i]); n++; d.close(); },
+        onState: (e) => { fail = e; },
+      });
+      const r = await c.start(target);
+      if (r.sound) await new Promise((k) => setTimeout(k, 2400));
+      c.stop();
+      const x = got.slice(4800, 4800 + 72000);
+      return { name: r.name, reason: r.reason, fail, seconds: got.length / 48000, tones: Object.fromEntries(tones.map((hz) => [hz, strength(x, hz)])) };
+    }`);
+  }
+  await A.waitFor('sightline.tunnel.state.peers.some((p) => p.reachable && /bravo/.test(p.host))', 'Alpha to find Bravo', 60000);
+  await A.eval("sightline.session.call(sightline.tunnel.state.peers.find((p) => /bravo/.test(p.host)))");
+  await B.waitFor("!!document.querySelector('.toast.call')", 'the call');
+  await B.eval("[...document.querySelectorAll('.toast.call .pill-btn')].find((b) => /Accept/.test(b.textContent)).click()");
+  await A.waitFor('sightline.session.openPeers.length === 1', 'the connection');
+
+  // Strengths relative to what each tone plays at (see TestTone.cs): 1 is all of it.
+  const rel = (o, hz) => o.tones[hz] / (hz > 20000 ? 1e-3 : 2e-5);
+  const there = (o, ...f) => f.every((hz) => rel(o, hz) > 0.7 && rel(o, hz) < 1.4), gone = (o, ...f) => f.every((hz) => rel(o, hz) < 0.05);
+  const show = (o) => Object.keys(o.tones).map((hz) => `${hz} Hz ${rel(o, hz).toFixed(3)}`).join(', ');
+
+  log('a shared window');
+  await A.screenshot(join(out, 'sound-home.png'));
+  await A.eval("document.getElementById('emptyShare').click()");
+  const share = '[...sightline.session.shares.values()][0]';
+  await A.waitFor(`sightline.session.shares.size === 1 && ${share}.cfg && ${share}.sound.state !== 'starting'`, 'the share', 20000);
+  const st = await A.eval(`${share}.sound`);
+  check('sharing a window starts its sound', st.state === 'on' && /^Only /.test(st.text), st);
+  await B.waitFor('sightline.session.streams.some((s) => s.hasAudio && s.stats.fps > 1)', 'the sound to be announced', 15000);
+  await A.eval(`${share}.soundGain = 15000`);
+  await sleep(1500);
+  const HEAR = `(async () => {
+    const s = sightline.session.streams.find((x) => !x.local);
+    const track = s.recordingStream().getAudioTracks()[0];
+    const rd = new MediaStreamTrackProcessor({ track }).readable.getReader(), x = [];
+    while (x.length < 60000) { const { value: d } = await rd.read(); const f = new Float32Array(d.numberOfFrames); d.copyTo(f, { planeIndex: 0, format: 'f32-planar' }); x.push(...f); d.close(); }
+    rd.cancel().catch(() => {});
+    return { one: strength(x.slice(12000), 1000), two: strength(x.slice(12000), 2000) };
+  })()`;
+  const heard = await B.eval(HEAR);
+  check("the viewer hears the shared window's app", heard.one > 0.15 && heard.one < 0.45, `1000 Hz at ${heard.one.toFixed(3)}, 0.300 expected`);
+  check('the viewer does not hear the other app', heard.two < 0.002, `2000 Hz at ${heard.two.toFixed(5)}`);
+  await A.screenshot(join(out, 'sound-window.png'));
+
+  log('switching sound off and on while sharing');
+  await A.eval("[...document.querySelectorAll('.dock-btn')].find((b) => /Share with sound/.test(b.dataset.tip)).click()");
+  await B.waitFor('sightline.session.streams.every((s) => !s.hasAudio)', 'the sound to stop', 5000);
+  await sleep(700);
+  const quiet = await B.eval(HEAR);
+  check('switching sound off silences it for the viewer', quiet.one < 0.002, quiet.one.toFixed(5));
+  await A.eval("[...document.querySelectorAll('.dock-btn')].find((b) => /Share with sound/.test(b.dataset.tip)).click()");
+  await B.waitFor('sightline.session.streams.some((s) => s.hasAudio)', 'the sound to come back', 8000);
+  await A.eval(`${share}.soundGain = 15000`);
+  await sleep(1200);
+  const again = await B.eval(HEAR);
+  check('and back on brings it back', again.one > 0.15 && again.two < 0.002, again.one.toFixed(3));
+
+  log('what gets recorded');
+  const hwnd = await A.eval(`Number(/^window:(\\d+)/.exec(${share}.video.label)[1])`);
+  const own = await A.eval(`record({ hwnd: ${hwnd} }, [1000, 2000, 21500])`);
+  check('a window records its own app and nothing else', there(own, 1000) && gone(own, 2000, 21500), show(own));
+  await C.eval(`(async () => {
+    const { audioContext } = await import('/js/audio.js');
+    const c = await audioContext(), o = c.createOscillator(), g = c.createGain();
+    o.frequency.value = 21300; g.gain.value = 1e-3; o.connect(g).connect(c.destination); o.start();
+  })()`);
+  await sleep(500);
+  // The browser engine plays a tone this high at about half strength.
+  // 20750 Hz is played by nobody: it shows how much of a reading is whatever else this PC is playing.
+  const fromOutside = await A.eval('record({ system: true }, [21500, 21300, 20750])');
+  const fromInside = await C.eval('record({ system: true }, [21500, 21300, 20750])');
+  check('a screen records every app', there(fromOutside, 21500) && rel(fromOutside, 21300) > 0.3, show(fromOutside));
+  check("a screen leaves out Sightline's own sound, so nobody hears an echo", there(fromInside, 21500) && gone(fromInside, 21300), show(fromInside));
+
+  log('a shared screen');
+  // No real screen is shared: the test card's track is given a screen's name.
+  await A.eval(`(() => {
+    sightline.session.stopAllShares();
+    const real = navigator.mediaDevices.getDisplayMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getDisplayMedia = async (o) => {
+      const m = await real(o);
+      Object.defineProperty(m.getVideoTracks()[0], 'label', { value: 'screen:0:0' });
+      return m;
+    };
+  })()`);
+  await sleep(500);
+  await A.eval('sightline.ui.share()');
+  await A.waitFor(`sightline.session.shares.size === 1 && ${share}.cfg && ${share}.sound.state !== 'starting'`, 'the second share', 20000);
+  const sys = await A.eval(`${share}.sound`);
+  check('sharing a screen starts the sound of the whole PC', sys.state === 'on' && /Everything/.test(sys.text), sys);
+  await A.eval(`document.querySelector('.tile').classList.add('show-ui'); document.querySelector('.tile .tools button').click()`);
+  await sleep(6000);
+  await A.screenshot(join(out, 'sound-screen.png')); // the README's picture of the share options
+
+  log('starting with sound off');
+  await A.eval('sightline.session.stopAllShares(); sightline.settings.set({ shareAudio: false })');
+  await sleep(300);
+  await A.eval('sightline.ui.share()');
+  await A.waitFor(`sightline.session.shares.size === 1 && ${share}.cfg`, 'the third share', 20000);
+  const off = await A.eval(`${share}.sound`);
+  await sleep(500);
+  check('a share started without sound sends none', off.state === 'off' && !(await B.eval('sightline.session.streams.some((s) => s.hasAudio)')), off);
+  const errs = [...A.console, ...B.console, ...C.console].filter((l) => /^(error|exception)/.test(l));
+  check('no script errors', errs.length === 0, errs.slice(0, 5).join(' | '));
+  C.close();
+}
+
 /** Screenshots of every part of the interface, for the README and for looking it over. */
 async function shots() {
   mkdirSync(out, { recursive: true });
@@ -581,7 +726,7 @@ async function shots() {
 }
 
 try {
-  await (args.includes('--congestion') ? congestion() : args.includes('--shots') ? shots() : main());
+  await (args.includes('--congestion') ? congestion() : args.includes('--sound') ? sound() : args.includes('--shots') ? shots() : main());
 } catch (e) {
   failed++;
   log('STOPPED:', e.message);
